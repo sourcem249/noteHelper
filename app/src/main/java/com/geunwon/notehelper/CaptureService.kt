@@ -38,6 +38,7 @@ class CaptureService : Service() {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
+    private var lastUi = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -85,6 +86,7 @@ class CaptureService : Service() {
                     val now = SystemClock.uptimeMillis()
                     val tap = detector.process(plane.buffer, plane.rowStride, plane.pixelStride, w, h, now)
                     if (tap) TapService.instance?.tapButton()
+                    if (now - lastUi > 500) { lastUi = now; TapService.instance?.showStatus(detector.lastStatus) }
                 } else {
                     detector.reset()
                 }

@@ -40,6 +40,14 @@ class Detector {
 
     @Volatile var lastStatus = ""
 
+    // 게임 화면 영역(검은 띠 제외), 캡처 프레임 기준 비율
+    @Volatile var cTop = 0f
+    @Volatile var cBot = 1f
+    @Volatile var cLeft = 0f
+    @Volatile var cRight = 1f
+    private var rowMax = IntArray(0)
+    private var colMax = IntArray(0)
+
     fun reset() {
         rings.clear()
         prevHoleT = 0L
@@ -51,10 +59,11 @@ class Detector {
             v = IntArray(n); s = IntArray(n)
             mask = BooleanArray(n); seen = BooleanArray(n); queue = IntArray(n)
         }
+        if (rowMax.size != H) rowMax = IntArray(H)
+        if (colMax.size != W) colMax = IntArray(W)
+        java.util.Arrays.fill(rowMax, 0); java.util.Arrays.fill(colMax, 0)
 
-        // 1) 밝기(V), 채도(S) 계산 + 가장자리 붉은기 측정
-        val ew = max(1, (W * 0.04f).toInt())
-        var edgeR = 0L; var edgeB = 0L; var edgeN = 0
+        // 1) 밝기(V), 채도(S) 계산
         for (y in 0 until H) {
             val ro = y * rowStride
             for (x in 0 until W) {
@@ -67,11 +76,38 @@ class Detector {
                 val i = y * W + x
                 v[i] = mx
                 s[i] = if (mx == 0) 0 else (mx - mn) * 255 / mx
-                if (x < ew || x >= W - ew) { edgeR += r; edgeB += b; edgeN++ }
+                if (x > W / 4 && x < W * 3 / 4 && mx > rowMax[y]) rowMax[y] = mx
+                if (y > H / 4 && y < H * 3 / 4 && mx > colMax[x]) colMax[x] = mx
             }
         }
 
-        // 2) FURY 연타
+        // 2) 검은 띠를 뺀 실제 게임 화면 영역 찾기
+        var top = 0; while (top < H - 1 && rowMax[top] <= 25) top++
+        var bot = H; while (bot > top + 1 && rowMax[bot - 1] <= 25) bot--
+        var left = 0; while (left < W - 1 && colMax[left] <= 25) left++
+        var right = W; while (right > left + 1 && colMax[right - 1] <= 25) right--
+        if (bot - top < H * 0.4f) { top = 0; bot = H }
+        if (right - left < W * 0.4f) { left = 0; right = W }
+        cTop = top.toFloat() / H; cBot = bot.toFloat() / H
+        cLeft = left.toFloat() / W; cRight = right.toFloat() / W
+        val CH = (bot - top).toFloat()
+        val CW = right - left
+
+        // 가장자리 붉은기 측정 (FURY)
+        val ew = max(1, (CW * 0.04f).toInt())
+        var edgeR = 0L; var edgeB = 0L; var edgeN = 0
+        for (y in top until bot step 2) {
+            val ro = y * rowStride
+            for (x in left until right) {
+                if (x >= left + ew && x < right - ew) continue
+                val o = ro + x * pixStride
+                edgeR += buf.get(o).toInt() and 0xff
+                edgeB += buf.get(o + 2).toInt() and 0xff
+                edgeN++
+            }
+        }
+
+        // 3) FURY 연타
         val fury = edgeN > 0 && (edgeR - edgeB) / edgeN > 20
         if (fury && Prefs.furySpam) {
             lastStatus = "FURY 연타"
@@ -79,14 +115,14 @@ class Detector {
             return false
         }
 
-        val x0 = (W * 0.08f).toInt(); val x1 = (W * 0.97f).toInt()
-        val y0 = (H * 0.12f).toInt(); val y1 = (H * 0.62f).toInt()
+        val x0 = left + (CW * 0.08f).toInt(); val x1 = left + (CW * 0.97f).toInt()
+        val y0 = top + (CH * 0.12f).toInt(); val y1 = top + (CH * 0.62f).toInt()
 
         // 3) 검은 구멍 찾기 (가장 큰 어두운 덩어리)
         for (i in 0 until n) mask[i] = v[i] < 50
         var holeX = -1f; var holeY = -1f; var best = 0
         for (c in comps(W, x0, y0, x1, y1)) {
-            if (c.count > H * H * 0.0012f && c.w < H * 0.25f && c.count > best) {
+            if (c.count > CH * CH * 0.0008f && c.w < CH * 0.2f && c.count > best) {
                 best = c.count
                 holeX = c.sx.toFloat() / c.count
                 holeY = c.sy.toFloat() / c.count
@@ -97,9 +133,9 @@ class Detector {
         for (i in 0 until n) mask[i] = v[i] > 190 && s[i] < 80
         for (c in comps(W, x0, y0, x1, y1)) {
             val bw = c.w; val bh = c.h
-            if (bw <= H * 0.07f || bw >= H * 0.22f) continue
+            if (bw <= CH * 0.065f || bw >= CH * 0.18f) continue
             val ar = bh.toFloat() / bw
-            if (ar <= 0.25f || ar >= 0.7f) continue
+            if (ar <= 0.35f || ar >= 0.9f) continue
             val cx = c.minX + bw / 2; val cy = c.minY + bh / 2
             var sum = 0; var cnt = 0
             for (yy in max(cy - 1, 0)..min(cy + 1, H - 1))
@@ -131,7 +167,7 @@ class Detector {
         // 6) 링 중심에 가장 가까워진 순간 누르기
         lastStatus = "링 ${rings.size}개 / 구멍 감지"
         for (r in rings) {
-            if (r.hit || r.maxW < H * 0.15f) continue
+            if (r.hit || r.maxW < CH * 0.08f) continue
             val d = hypot(px - r.x, py - r.y) / r.maxW
             val pd = r.prevD
             r.prevD = d

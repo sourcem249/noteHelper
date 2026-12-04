@@ -54,7 +54,11 @@ class TapService : AccessibilityService() {
         // 가로 화면 기준 좌표
         val wLong = maxOf(sz.x, sz.y).toFloat()
         val hShort = minOf(sz.x, sz.y).toFloat()
-        tap(Prefs.btnX * wLong, Prefs.btnY * hShort)
+        // 검은 띠를 뺀 게임 화면 안에서의 위치로 변환
+        val d = CaptureService.detector
+        val x = (d.cLeft + Prefs.btnX * (d.cRight - d.cLeft)) * wLong
+        val y = (d.cTop + Prefs.btnY * (d.cBot - d.cTop)) * hShort
+        tap(x, y)
     }
 
     fun tap(x: Float, y: Float) {
@@ -75,6 +79,13 @@ class TapService : AccessibilityService() {
                 else -> "자동 OFF"
             }
             o.setBackgroundColor(if (autoOn && running) Color.rgb(46, 160, 67) else Color.rgb(230, 120, 20))
+        }
+    }
+
+    fun showStatus(msg: String) {
+        overlay?.post {
+            val o = overlay ?: return@post
+            if (autoOn && CaptureService.running) o.text = "자동 ON\n$msg"
         }
     }
 
