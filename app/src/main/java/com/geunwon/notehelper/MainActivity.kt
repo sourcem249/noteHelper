@@ -74,7 +74,7 @@ class MainActivity : Activity() {
         text("— 세부 조정 —", 18f)
         slider("누를 위치 가로(%)", 50, 100, { (Prefs.btnX * 100).toInt() }, { Prefs.btnX = it / 100f }) { "$it%" }
         slider("누를 위치 세로(%)", 50, 100, { (Prefs.btnY * 100).toInt() }, { Prefs.btnY = it / 100f }) { "$it%" }
-        slider("타이밍 (늦으면 올리고, 빠르면 내리기)", 0, 250, { Prefs.leadMs }, { Prefs.leadMs = it }) { "${it}ms 일찍" }
+        slider("타이밍 (늦으면 올리고, 빠르면 내리기)", 0, 400, { Prefs.leadMs }, { Prefs.leadMs = it }) { "${it}ms 일찍" }
         slider("판정 범위", 10, 60, { (Prefs.hitDist * 100).toInt() }, { Prefs.hitDist = it / 100f }) { "$it" }
         slider("FURY 연타 간격", 60, 300, { Prefs.furyInterval }, { Prefs.furyInterval = it }) { "${it}ms" }
         val sw = Switch(this).apply {

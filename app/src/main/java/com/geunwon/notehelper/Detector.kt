@@ -46,6 +46,10 @@ class Detector {
     @Volatile var cLeft = 0f
     @Volatile var cRight = 1f
     private var rowMax = IntArray(0)
+    private var bytes = ByteArray(0)
+    private var velX = 0f
+    private var velY = 0f
+    private var hasVel = false
     private var colMax = IntArray(0)
 
     fun reset() {
@@ -63,14 +67,18 @@ class Detector {
         if (colMax.size != W) colMax = IntArray(W)
         java.util.Arrays.fill(rowMax, 0); java.util.Arrays.fill(colMax, 0)
 
-        // 1) 밝기(V), 채도(S) 계산
+        // 1) 밝기(V), 채도(S) 계산 (버퍼를 한 번에 복사해서 빠르게)
+        val total = buf.remaining()
+        if (bytes.size < total) bytes = ByteArray(total)
+        buf.get(bytes, 0, total)
+        val bb = bytes
         for (y in 0 until H) {
             val ro = y * rowStride
             for (x in 0 until W) {
                 val o = ro + x * pixStride
-                val r = buf.get(o).toInt() and 0xff
-                val g = buf.get(o + 1).toInt() and 0xff
-                val b = buf.get(o + 2).toInt() and 0xff
+                val r = bb[o].toInt() and 0xff
+                val g = bb[o + 1].toInt() and 0xff
+                val b = bb[o + 2].toInt() and 0xff
                 val mx = max(r, max(g, b))
                 val mn = min(r, min(g, b))
                 val i = y * W + x
@@ -101,8 +109,8 @@ class Detector {
             for (x in left until right) {
                 if (x >= left + ew && x < right - ew) continue
                 val o = ro + x * pixStride
-                edgeR += buf.get(o).toInt() and 0xff
-                edgeB += buf.get(o + 2).toInt() and 0xff
+                edgeR += bb[o].toInt() and 0xff
+                edgeB += bb[o + 2].toInt() and 0xff
                 edgeN++
             }
         }
@@ -153,27 +161,37 @@ class Detector {
         }
         rings.removeAll { now - it.last > 700 }
 
-        if (holeX < 0) { lastStatus = "링 ${rings.size}개 / 구멍 없음"; prevHoleT = 0L; return false }
-
-        // 5) 속도로 앞으로의 위치 예측(지연 보정)
-        var px = holeX; var py = holeY
-        if (prevHoleT != 0L && (now - prevHoleT) in 1L..150L) {
-            val dt = (now - prevHoleT).toFloat()
-            px += (holeX - prevHoleX) / dt * Prefs.leadMs
-            py += (holeY - prevHoleY) / dt * Prefs.leadMs
+        if (holeX < 0) {
+            lastStatus = "링 ${rings.size}개 / 구멍 없음"; prevHoleT = 0L; hasVel = false; return false
         }
+
+        // 5) 구멍의 이동 속도(px/ms) 추정
+        if (prevHoleT != 0L && (now - prevHoleT) in 1L..150L &&
+            hypot(holeX - prevHoleX, holeY - prevHoleY) < CH * 0.3f) {
+            val dt = (now - prevHoleT).toFloat()
+            val vx = (holeX - prevHoleX) / dt; val vy = (holeY - prevHoleY) / dt
+            if (hasVel) { velX = velX * 0.5f + vx * 0.5f; velY = velY * 0.5f + vy * 0.5f }
+            else { velX = vx; velY = vy; hasVel = true }
+        } else hasVel = false
         prevHoleT = now; prevHoleX = holeX; prevHoleY = holeY
 
-        // 6) 링 중심에 가장 가까워진 순간 누르기
+        // 6) 구멍이 링 중심에 도착하기 [타이밍 보정]ms 전에 미리 누르기
         lastStatus = "링 ${rings.size}개 / 구멍 감지"
+        val v2 = velX * velX + velY * velY
         for (r in rings) {
             if (r.hit || r.maxW < CH * 0.08f) continue
-            val d = hypot(px - r.x, py - r.y) / r.maxW
-            val pd = r.prevD
-            r.prevD = d
-            if (d < Prefs.hitDist && (d > pd || d < 0.1f)) {
+            val rx = r.x - holeX; val ry = r.y - holeY
+            var fire = false
+            if (hasVel && v2 > 1e-6f) {
+                val tc = (rx * velX + ry * velY) / v2            // 도착까지 남은 시간(ms)
+                val miss = kotlin.math.abs(rx * velY - ry * velX) / kotlin.math.sqrt(v2) / r.maxW
+                fire = miss < Prefs.hitDist * 1.2f && tc <= Prefs.leadMs && tc > -20f
+            } else {
+                fire = hypot(rx, ry) / r.maxW < 0.15f
+            }
+            if (fire) {
                 r.hit = true
-                if (now - lastTap > 130) { lastTap = now; return true }
+                if (now - lastTap > 100) { lastTap = now; return true }
                 return false
             }
         }

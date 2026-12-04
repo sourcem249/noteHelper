@@ -73,8 +73,8 @@ class CaptureService : Service() {
         (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(pt)
         val longSide = max(pt.x, pt.y)
         val shortSide = min(pt.x, pt.y)
-        val w = 480
-        val h = (480f * shortSide / longSide).toInt()
+        val w = 400
+        val h = (400f * shortSide / longSide).toInt()
 
         val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         reader = r
